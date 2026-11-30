@@ -54,6 +54,7 @@ npm run typecheck:client
 - `server/index.ts`：本地 HTTP/WebSocket 服务与 SQLite 用户/结算摘要。
 - `docs/IMPLEMENTATION.md`：已实现范围、局限与微信接入清单。
 - `docs/design/index.html`：设计概念图；与当前可运行版本分开保存。
+- `docs/AD-MONETIZATION.md`：广告商业化调研（返回主页插屏、外观收集体系）；尚未开发。
 
 `data/` 保存本地账号和结算摘要，`library/`、`temp/`、`build/` 是生成目录，均不提交。不要把 `.env`、微信 AppSecret 或玩家数据提交到仓库。
 
