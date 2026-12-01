@@ -1,6 +1,6 @@
-# 运营日报
+# 运营统计口径与命令行查询
 
-在游戏服务的项目目录运行日报。默认查看北京时间今天的微信账号，可查询任意采集日、单个玩家或当天全部活跃玩家。报表只读 SQLite，输出到终端。
+日常查询可登录 [网页运营后台](https://ops.aiforevery.cn/)。在游戏服务的项目目录也可以运行以下只读命令，默认查询北京时间今天的微信账号。
 
 ```sh
 npm run stats
@@ -9,7 +9,7 @@ npm run stats -- --date 2026-12-01 --user 玩家ID
 npm run --silent stats -- --date 2026-12-01 --json
 ```
 
-用 `--players` 找到游戏内部玩家 ID。逐人表列出当天与累计的匹配、参局和好友局数。加 `--all-accounts` 可包含浏览器游客，适合本地联调。用 `--db 路径` 可读取另一份游戏数据库。部署编译后的 Node 服务时，随服务发布 `server/operations-report.js` 及其依赖，在服务目录执行 `node server/operations-report.js --players` 即可查询。运营明细仅通过有数据库读取权限的环境查看。
+用 `--players` 找到游戏内部玩家 ID。逐人表列出当天与累计的匹配、参局和好友局数。加 `--all-accounts` 可包含浏览器游客，适合本地联调。用 `--db 路径` 可读取另一份游戏数据库。部署编译后的 Node 服务时，随服务发布 `server/operations-report.js` 及其依赖，在服务目录执行 `node server/operations-report.js --players` 即可查询。网页通过项目授权和只读统计接口访问同一口径。
 
 ## 怎么读当日和累计
 

@@ -1,0 +1,24 @@
+[Unit]
+Description=Read-only Digital Bomb operations statistics
+After=digital-bomb.service
+
+[Service]
+User=www
+Group=ops-console
+SupplementaryGroups=www
+RuntimeDirectory=digital-bomb-metrics
+RuntimeDirectoryMode=0750
+Environment=OPS_GAME_DB=/www/wwwroot/digital-bomb-service/data/digital-bomb.sqlite
+Environment=OPS_REPORT_MODULE=/www/wwwroot/digital-bomb-service/server/operations-report.js
+Environment=OPS_METRICS_SOCKET=/run/digital-bomb-metrics/metrics.sock
+ExecStart=/www/server/nodejs/v24.18.0/bin/node /www/wwwroot/ops-console/current/adapter.mjs
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

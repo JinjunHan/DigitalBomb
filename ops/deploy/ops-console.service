@@ -1,0 +1,23 @@
+[Unit]
+Description=Project operations dashboard and admin identity
+After=network.target digital-bomb-metrics.service
+Wants=digital-bomb-metrics.service
+
+[Service]
+User=ops-console
+Group=ops-console
+WorkingDirectory=/www/wwwroot/ops-console/current
+Environment=OPS_CONFIG=/etc/ops-console/config.json
+ExecStart=/www/server/nodejs/v24.18.0/bin/node /www/wwwroot/ops-console/current/server.mjs
+Restart=on-failure
+RestartSec=3
+StateDirectory=ops-console
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

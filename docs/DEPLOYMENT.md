@@ -168,3 +168,12 @@ AppID：wx3f231fcad8d0170f。
 本次备份位于 `/www/backup/digital-bomb-ops-5d721d9-20261201T092123Z/`，目录权限为 700。停服后生成的 SQLite 一致性快照位于 `original/data/digital-bomb.sqlite`，权限为 600。旧代码与线上部署清单保存在 `original/`，原文件属性记录在 `original-files.json` 和 `package-metadata.json`。
 
 回退代码时，停服后按上述清单恢复原文件和属主权限，移除本次新增的两个运营 JS 文件，保留当前玩家库及已产生的统计记录，再启动服务并检查健康与 WebSocket。
+
+## 2026-12-01 上线网页运营后台与统一管理员登录
+
+通过 baota-mcp 新建独立 HTTPS 站点，已接入猜数字暗号的线上统计。管理员使用密码或已绑定的通行密钥登录。首次登录步骤、账号恢复、项目授权与其他后台的 OIDC 接入见 [管理员使用说明](OPERATIONS-CONSOLE.md)。 [线上入口](https://ops.aiforevery.cn/)
+
+- 宝塔站点 `ops.aiforevery.cn` 使用现有通配符证书。HTTP 跳转 HTTPS，Nginx 将 HTTPS 转发至 `127.0.0.1:8788`。后台和只读指标适配器均已设置开机启动。原游戏服务运行中，前后 PID 为 `1814240`。
+- 运行目录为 `/www/wwwroot/ops-console/releases/b01dd9ba1c34`，`current` 指向该版本。发布归档 SHA-256 为 `b01dd9ba1c34360f3408552f2f10ac817ad62eaabb6a3185756f4b9f37611595`。首次启动校验发现版本软链接会使入口提前退出，已修复并增加软链接启动回归。最终候选在服务器 Node 24.18.0 通过三项后台集成测试。
+- 公网 HTTPS 验证覆盖未登录拦截、临时账号首次改密、旧会话失效、微信账号统计、玩家查询、30 天趋势、D1/D7/D30 留存、撤权与退出。验证时微信口径有 21 个累计注册账号、116 局累计开局。OIDC 发现文档、公钥接口和 Passkey 域名配置均已核对。验证账号已清理。
+- 备份位于 `/www/backup/ops-console-20261201-6a1c77433e48/`，权限 700。`original-vhost.conf` 保存宝塔创建站点后、启用反代前的配置，`ready.json` 保存最终发布候选。回退本次首次发布时先恢复该站点的原配置并检查 Nginx 语法、重载，再停止和禁用 `ops-console.service` 与 `digital-bomb-metrics.service`。保留管理员身份库和项目配置，游戏服务可持续运行。

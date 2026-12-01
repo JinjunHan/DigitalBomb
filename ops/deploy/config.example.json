@@ -1,0 +1,9 @@
+{
+  "origin": "https://ops.aiforevery.cn",
+  "port": 8788,
+  "authDatabase": "/var/lib/ops-console/identity.sqlite",
+  "projects": [
+    { "id": "digital-bomb", "name": "猜数字暗号", "socket": "/run/digital-bomb-metrics/metrics.sock" }
+  ],
+  "oidcClients": []
+}

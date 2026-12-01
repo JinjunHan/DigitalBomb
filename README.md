@@ -64,4 +64,4 @@ npm run typecheck:client
 
 ## 运营统计
 
-在服务目录运行 `npm run stats` 查看今天与累计的匹配、对局、好友房、分享、活跃和留存。加 `-- --players` 查看每位活跃玩家当天与累计的匹配数、局数和好友局数。默认仅统计微信账号。日期选择、历史回填和指标定义见[运营日报](docs/OPERATIONS.md)。
+管理员登录后可按北京时间查看当日、累计和近 7 / 30 天趋势，查询单个玩家的匹配、参局和好友局数。默认统计微信账号。入口和账号设置见 [网页运营后台](https://ops.aiforevery.cn/) 与 [管理员使用说明](docs/OPERATIONS-CONSOLE.md)。命令行查询和统计口径见 [指标定义](docs/OPERATIONS.md)。
