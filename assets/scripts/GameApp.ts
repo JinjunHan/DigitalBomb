@@ -1,4 +1,5 @@
 import { rememberedDigitCount, modePreferenceKey, modeLabel, type MatchMode } from './shared/game-mode';
+import { AppActivity } from './shared/app-activity';
 import type { DigitCount } from './shared/deduction';
 import { LearningPanel } from './LearningPanel';
 import { STANDARD_ROUNDS } from './shared/deduction';
@@ -76,7 +77,8 @@ export class GameApp extends Component {
   private startupImage?: ImageAsset;
   private loginDeadline?: ReturnType<typeof setTimeout>;
   private endFeedbackUntil = 0;
-  private net = new Connection(); private root!: Node; private scenery!: SceneBackdrop;
+  private activity = new AppActivity();
+  private net = new Connection(this.activity); private root!: Node; private scenery!: SceneBackdrop;
   private noticeLayer!: Node;
   private effects!: Node; private seenGuesses = 0; private submitting = false;
   private modals!: ModalLayer;
@@ -293,13 +295,24 @@ export class GameApp extends Component {
     profiler.hideStats();
     input.on(Input.EventType.KEY_DOWN, this.onKey, this); game.on(Game.EVENT_SHOW, this.onShow, this); game.on(Game.EVENT_HIDE, this.onHide, this);
     view.on('canvas-resize', this.resizeLayout, this);
-    this.wxFlow = new WechatFlow(wechat(), () => { const r=this.net.state?.room;return r?.mode==='friend'&&r.phase==='waiting'&&r.code?{code:r.code,roomId:r.id}:undefined; }, value => { this.pendingInvitation=value;this.consumeInvitation(); });
+    this.wxFlow = new WechatFlow(wechat(), () => {
+      const room = this.net.state?.room;
+      if (room?.mode === 'friend' && room.phase === 'waiting' && room.code) return { code: room.code, roomId: room.id };
+    }, value => {
+      this.pendingInvitation = value;
+      this.consumeInvitation();
+    }, source => this.net.recordShare(source));
     this.wxFlow.start();
     this.resizeLayout(); this.connect(); this.schedule(this.updateTimer, 0.2);
   }
   onDestroy() { this.finishMatchingMotion(); clearTimeout(this.pendingFinishTimer); this.opponentCard?.destroy(); for (const map of [this.cardDigitFrames.ink, this.cardDigitFrames.crimson]) { for (const f of map.values()) f.destroy(); map.clear(); } clearTimeout(this.loginDeadline); this.releaseStartup(); this.wxFlow?.destroy(); if (this.feedbackArt) this.feedbackArt.disposed = true; this.friendReturn?.destroy(); this.modals?.destroy(); this.stopJoinMotion(); this.stopPlayMotion(); this.stopPrepMotion(); this.scenery?.destroy(); view.off('canvas-resize', this.resizeLayout, this); this.audio.dispose(); if (this.profilePanel) Tween.stopAllByTarget(this.profilePanel); this.clearEffects(); this.net.stop(); input.off(Input.EventType.KEY_DOWN, this.onKey, this); game.off(Game.EVENT_SHOW, this.onShow, this); game.off(Game.EVENT_HIDE, this.onHide, this); }
-  private onHide() { this.wxFlow?.clearButton();this.audio.background(true); }
+  private onHide() {
+    this.net.setVisible(false);
+    this.wxFlow?.clearButton();
+    this.audio.background(true);
+  }
   private onShow() {
+    this.net.setVisible(true);
     this.audio.background(false);
     if (this.net.online) { void this.net.refreshSharing(); this.net.command('sync').catch(() => {}); }
     else if (this.net.state) this.net.reconnectNow();
@@ -526,8 +539,8 @@ export class GameApp extends Component {
     }
     return {};
   }
-  private async shareRecap(text: string, wxTitle: string) {
-    if (this.wxFlow.shareCustom(wxTitle)) return;
+  private async shareRecap(text: string, wxTitle: string, source: 'daily' | 'battle') {
+    if (this.wxFlow.shareCustom(wxTitle, '', source)) return;
     try {
       await copy(text);
       this.toast('战绩已复制，可直接粘贴分享给好友');
@@ -918,6 +931,7 @@ export class GameApp extends Component {
           void this.shareRecap(
             buildDailyShareText(latest, streak),
             `我用 ${latest.history.length} 步破译了今日《猜数字暗号》每日一题，来试试！`,
+            'daily',
           );
         },
         onOpenLeaderboard: () => this.openLearning('leaderboard'),
@@ -1989,7 +2003,7 @@ export class GameApp extends Component {
       onRecords: () => { this.overlay = 'resultRecords'; this.render(); },
       onShare: () => {
         const shareText = buildBattleShareText(r, me.id);
-        void this.shareRecap(shareText, shareText);
+        void this.shareRecap(shareText, shareText, 'battle');
       },
       onReturnToRoom: () => { void this.act('returnToRoom'); },
       onRematch: () => { this.selectMode('public'); },
@@ -2365,7 +2379,7 @@ export class GameApp extends Component {
     this.reconnecting = true;
     const state = this.net.state;
     this.net.onStatus = () => {}; this.net.onState = () => {}; this.net.stop();
-    this.net = new Connection(); this.net.state = state;
+    this.net = new Connection(this.activity); this.net.state = state;
     this.net.onState = () => this.stateChanged(); this.net.onStatus = () => { if (!this.net.online) this.suppressFeedback = true; this.render(); }; this.net.onError = s => this.toast(s);
     this.render();
     try { await this.connect(); } finally { this.reconnecting = false; this.render(); }

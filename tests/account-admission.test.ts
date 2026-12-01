@@ -38,6 +38,7 @@ test('WeChat signup above 5000 accounts and token recovery with guest signup clo
     assert.notEqual(first.me.id, 'id-5001');
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM users').get()!.n, 5002);
     assert.equal(db.prepare('SELECT user_id FROM wechat_users').get()!.user_id, first.me.id);
+    assert.deepEqual(db.prepare('SELECT user_id FROM ops_registrations').all().map(r => r.user_id), [first.me.id]);
   } finally {
     if (child.exitCode === null && child.signalCode === null) {
       const exit = once(child, 'exit');

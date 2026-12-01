@@ -6,6 +6,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { Service } from './service';
 import { DEFAULT_RULES } from './game';
 import { DailyLeaderboardStore } from './daily-leaderboard';
+import { OperationsStore, type Presence } from './operations';
 import type { User } from './service';
 import type { Command, ShareImage } from '../assets/scripts/shared/protocol';
 
@@ -21,7 +22,8 @@ const db = new DatabaseSync('data/digital-bomb.sqlite');
 db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, token TEXT UNIQUE, name TEXT, avatar INTEGER); CREATE TABLE IF NOT EXISTS results (id TEXT PRIMARY KEY, payload TEXT, created INTEGER)');
 db.exec('CREATE TABLE IF NOT EXISTS wechat_users (openid TEXT PRIMARY KEY, user_id TEXT UNIQUE)');
 if (!db.prepare('PRAGMA table_info(users)').all().some(row => row.name === 'avatar_url')) db.exec('ALTER TABLE users ADD COLUMN avatar_url TEXT');
-const service = new Service();
+const operations = new OperationsStore(db);
+const service = new Service(Date.now, operations);
 const dailyLeaderboard = new DailyLeaderboardStore(db);
 const byToken = db.prepare('SELECT * FROM users WHERE token = ?');
 const byOpenId = db.prepare('SELECT users.* FROM users JOIN wechat_users ON users.id = wechat_users.user_id WHERE openid = ?');
@@ -50,6 +52,7 @@ function createAccount(openid?: string) {
     const profile = { id: randomUUID(), name: '玩家' + String(number).padStart(4, '0'), avatar: (number - 1) % 8 };
     const token = randomBytes(32).toString('hex');
     insertUser.run(profile.id, token, profile.name, profile.avatar);
+    operations.register(profile.id, Date.now());
     if (openid) bindOpenId.run(openid, profile.id);
     db.exec('COMMIT');
     return { profile, token };
@@ -143,6 +146,7 @@ const server = createServer(async (req, res) => {
       const user = authUser(input?.token);
       if (!user) { res.writeHead(401); res.end(JSON.stringify({ error: '请先登录' })); return; }
       const result = dailyLeaderboard.submitDailyGuess(user.profile.id, String(input?.digits ?? ''));
+      operations.active(user.profile.id, Date.now());
       res.setHeader('Cache-Control', 'no-store');
       res.end(JSON.stringify(result));
     } catch (e) {
@@ -182,6 +186,7 @@ const server = createServer(async (req, res) => {
       return;
     }
     const user = row ? account(row) : createAccount(openid);
+    operations.active(user.profile.id, Date.now());
     res.end(JSON.stringify({ token: user.token, me: user.profile }));
   } catch { res.writeHead(400); res.end(JSON.stringify({ error: '登录请求无效' })); }
 });
@@ -189,6 +194,7 @@ const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 8192 });
 wss.on('connection', (ws, req) => {
   if (!allowedOrigin(req.headers.origin)) { ws.close(1008); return; }
   let user: User | undefined, windowAt = Date.now(), count = 0;
+  let presence: Presence | undefined;
   const authTimer = setTimeout(() => { if (!user) ws.close(1008, 'auth timeout'); }, 5000);
   ws.on('message', raw => {
     try {
@@ -204,10 +210,18 @@ wss.on('connection', (ws, req) => {
         const { profile, token } = account(row);
         user = service.users.get(profile.id) ?? service.add(profile, token);
         const old = sockets.get(user.profile.id); if (old && old !== ws) old.close(4001, 'session replaced');
+        presence = operations.pulse(profile.id, undefined, msg.visitId, Date.now());
         sockets.set(user.profile.id, ws); fingerprints.delete(user.profile.id); service.heartbeat(user); clearTimeout(authTimer); service.changed(); return;
       }
       if (sockets.get(user.profile.id) !== ws) { ws.close(4001); return; }
-      if (msg.action === 'heartbeat') { service.heartbeat(user); send(ws, { type: 'state', state: service.snapshot(user, !sharingViaHttp.has(ws)) }); return; }
+      if (msg.action === 'heartbeat') {
+        service.heartbeat(user);
+        const now = Date.now();
+        presence = operations.pulse(user.profile.id, presence, msg.visitId, now);
+        const receivedShares = operations.shares(user.profile.id, msg.shares, now);
+        send(ws, { type: 'state', state: service.snapshot(user, !sharingViaHttp.has(ws)), receivedShares });
+        return;
+      }
       // A cached client may still show an invitation after the operator disables sharing.
       if ((msg.action === 'join' || msg.action === 'createOrJoin') && msg.payload?.inviteRoomId !== undefined) loadSharingConfig();
       const result = service.command(user, msg as Command);

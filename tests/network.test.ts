@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import WebSocket from 'ws';
 import type { Snapshot, ServerMessage } from '../assets/scripts/shared/protocol';
+import { operationsReport } from '../server/operations-report';
+import { serverDateKey } from '../server/daily-leaderboard';
 
 test('real HTTP + WebSocket: two clients join, lock, crack, reply, return to friend room, reconnect', { timeout: 20000 }, async () => {
   const folder = mkdtempSync(join(tmpdir(), 'digital-bomb-test-'));
@@ -25,16 +27,24 @@ test('real HTTP + WebSocket: two clients join, lock, crack, reply, return to fri
   const clients: WebSocket[] = [];
   try {
     await new Promise<void>((resolveReady, reject) => { const timeout = setTimeout(() => reject(Error('server startup timeout')), 5000); processChild.stdout.on('data', chunk => { if (String(chunk).includes('local service:')) { clearTimeout(timeout); resolveReady(); } }); processChild.on('exit', code => { clearTimeout(timeout); reject(Error('server exited ' + code)); }); });
-    async function client(token = '', sharingViaHttp = false) {
+    async function client(token = '', sharingViaHttp = false, visitId?: string) {
       const auth = await (await fetch('http://127.0.0.1:18787/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }) })).json() as any;
       const ws = new WebSocket('ws://127.0.0.1:18787/ws'); clients.push(ws);
       const state = { value: null as Snapshot | null }; const waiting = new Map<string, { resolve: () => void; reject: (e: Error) => void }>();
-      ws.on('message', raw => { const m: ServerMessage = JSON.parse(String(raw)); if (m.type === 'state') state.value = m.state!; if (m.id) { const q = waiting.get(m.id); if (q) { m.type === 'error' ? q.reject(Error(m.message)) : q.resolve(); waiting.delete(m.id); } } });
-      await new Promise<void>(resolveOpen => ws.on('open', () => { ws.send(JSON.stringify({ action: 'auth', token: auth.token, sharingViaHttp })); resolveOpen(); }));
+      const shareReceipts: string[] = [];
+      ws.on('message', raw => {
+        const m: ServerMessage = JSON.parse(String(raw));
+        if (m.type === 'state') state.value = m.state!;
+        if (m.receivedShares) shareReceipts.push(...m.receivedShares);
+        if (!m.id) return;
+        const q = waiting.get(m.id);
+        if (q) { m.type === 'error' ? q.reject(Error(m.message)) : q.resolve(); waiting.delete(m.id); }
+      });
+      await new Promise<void>(resolveOpen => ws.on('open', () => { ws.send(JSON.stringify({ action: 'auth', token: auth.token, sharingViaHttp, visitId })); resolveOpen(); }));
       const until = async (fn: () => boolean) => { const end = Date.now() + 5000; while (!fn()) { if (Date.now() > end) throw Error('state timeout'); await new Promise(r => setTimeout(r, 20)); } };
       await until(() => !!state.value);
       const command = (action: string, payload: any = {}, id = Math.random().toString()) => new Promise<void>((resolveCommand, reject) => { waiting.set(id, { resolve: resolveCommand, reject }); ws.send(JSON.stringify({ id, action, payload: { roomId: state.value?.room?.id, ...payload } })); });
-      return { ws, auth, state, until, command };
+      return { ws, auth, state, until, command, shareReceipts };
     }
     const unavailable = await fetch('http://127.0.0.1:18787/api/login', { method: 'POST', body: JSON.stringify({ code: 'not-a-real-code' }) });
     assert.equal(unavailable.status, 503);
@@ -42,7 +52,10 @@ test('real HTTP + WebSocket: two clients join, lock, crack, reply, return to fri
     assert.equal(denied.status, 403);
     const legacy = await client('token-5000');
     assert.equal(legacy.state.value!.me.name, '旧玩家5000');
-    const a = await client(), b = await client();
+    const a = await client('', false, 'first-visit'), b = await client();
+    assert.equal(a.state.value!.activityTracking, true);
+    const pulse = { action: 'heartbeat', visitId: 'first-visit', shares: [{ id: 'one-share', source: 'menu' }] };
+    a.ws.send(JSON.stringify(pulse)); await a.until(() => a.shareReceipts.includes('one-share'));
     assert.equal(a.auth.me.name, '玩家5001');
     await a.command('profile', { name: '小羊🌟', avatar: 1 });
     const restored = await fetch('http://127.0.0.1:18787/api/login', {
@@ -81,7 +94,8 @@ test('real HTTP + WebSocket: two clients join, lock, crack, reply, return to fri
     await a.command('lock', { digits: '0000' }); await b.command('lock', { digits: '9999' });
     await a.until(() => a.state.value?.room?.phase === 'playing'); assert.notEqual(a.state.value!.room!.first, oldFirst);
     const currentRoom = a.state.value!.room!.id; a.ws.close();
-    const reconnected = await client(a.auth.token); assert.equal(reconnected.state.value!.room!.id, currentRoom); assert.equal(reconnected.state.value!.room!.ownSecret, '0000');
+    const reconnected = await client(a.auth.token, false, 'first-visit'); assert.equal(reconnected.state.value!.room!.id, currentRoom); assert.equal(reconnected.state.value!.room!.ownSecret, '0000');
+    reconnected.ws.send(JSON.stringify(pulse)); await reconnected.until(() => reconnected.shareReceipts.includes('one-share'));
     const challenger = await client('', true);
     assert.equal(challenger.state.value!.wechatSharingEnabled, undefined);
     assert.equal(challenger.state.value!.wechatShareImages, undefined);
@@ -92,6 +106,12 @@ test('real HTTP + WebSocket: two clients join, lock, crack, reply, return to fri
       assert.equal(player.state.value!.room!.code, customCode);
     }
     assert.equal(legacy.state.value!.room!.id, challenger.state.value!.room!.id);
+    const statsDb = new DatabaseSync(join(folder, 'data/digital-bomb.sqlite'), { readOnly: true });
+    try {
+      const r = operationsReport(statsDb, { date: serverDateKey(), allAccounts: true });
+      assert.deepEqual([r.cumulative.opens, r.cumulative.shares, r.cumulative.friendRooms, r.cumulative.friendGames, r.cumulative.plays], [1, 1, 3, 2, 4]);
+      assert.deepEqual([r.cumulative.registered, r.cumulative.active, r.cumulative.inviteJoins], [5003, 4, 0]);
+    } finally { statsDb.close(); }
   } finally {
     for (const ws of clients) ws.close(); processChild.kill('SIGTERM');
     await new Promise<void>(resolveExit => { if (processChild.exitCode !== null) resolveExit(); else processChild.on('exit', () => resolveExit()); });

@@ -4,8 +4,9 @@ import { avatarUrl, nicknameError } from '../assets/scripts/shared/wechat-flow';
 import { randomInt, randomUUID } from 'node:crypto';
 import { Match, botGuess, secret, DEFAULT_RULES, type Seat } from './game';
 import type { Profile, Command, ShareImage, Snapshot } from '../assets/scripts/shared/protocol';
+import type { OperationsStore, QueueOutcome } from './operations';
 
-export interface User { profile: Profile; token: string; roomId?: string; lastSeen: number; offlineAt?: number; queue?: { at: number; fallback: number; digitCount: DigitCount }; notice?: string }
+export interface User { profile: Profile; token: string; roomId?: string; lastSeen: number; offlineAt?: number; queue?: { id: string; at: number; fallback: number; digitCount: DigitCount }; notice?: string }
 const prefixes = ['半杯', '晚风', '山间', '橘子', '薄荷', '雨后', '南山', '小岛', '凌晨', '云边', '青柠', '暮色', '风里', '夏日', '白桃', '海盐', '星河', '落日', '森林', '月下'];
 const suffixes = ['乌龙', '来信', '漫步', '汽水', '小熊', '旅人', '微光', '晴天', '拿铁', '奶糖', '向晚', '松果', '听雨', '花园', '橙子'];
 export const botProfiles = prefixes.flatMap(a => suffixes.map(b => a + b));
@@ -16,11 +17,11 @@ export class Service {
   private returnedRooms = new Map<string, string>();
   receipts = new Map<string, Map<string, string | null>>(); attempts = new Map<string, number[]>();
   changed = () => {}; saveResult: (room: Match) => void = () => {}; saveProfile: (p: Profile) => void = () => {};
-  constructor(public now = () => Date.now()) {}
+  constructor(public now = () => Date.now(), private operations?: OperationsStore) {}
   add(profile: Profile, token: string) { const user: User = { profile, token, lastSeen: this.now() }; this.users.set(profile.id, user); return user; }
   room(user: User) { return user.roomId ? this.rooms.get(user.roomId) : undefined; }
   seat(user: User): Seat { return { profile: { ...user.profile }, online: true, misses: 0, bot: false }; }
-  snapshot(user: User, includeSharing = true): Snapshot { return { ...(includeSharing ? { wechatShareImages: this.wechatShareImages, wechatSharingEnabled: this.wechatSharingEnabled } : {}), me: { ...user.profile }, room: this.room(user)?.view(user.profile.id) ?? null, supportedDigitCounts: [2, 3, 4], queuedAt: user.queue?.at ?? null, queuedDigitCount: user.queue?.digitCount, serverNow: this.now(), notice: user.notice }; }
+  snapshot(user: User, includeSharing = true): Snapshot { return { activityTracking: !!this.operations, ...(includeSharing ? { wechatShareImages: this.wechatShareImages, wechatSharingEnabled: this.wechatSharingEnabled } : {}), me: { ...user.profile }, room: this.room(user)?.view(user.profile.id) ?? null, supportedDigitCounts: [2, 3, 4], queuedAt: user.queue?.at ?? null, queuedDigitCount: user.queue?.digitCount, serverNow: this.now(), notice: user.notice }; }
   heartbeat(user: User) {
     user.lastSeen = this.now(); user.offlineAt = undefined;
     const room = this.room(user); const seat = room?.seats.find(s => s.profile.id === user.profile.id);
@@ -34,7 +35,25 @@ export class Service {
     if (room) room.version++;
     user.roomId = undefined;
   }
-  bind(room: Match) { this.rooms.set(room.id, room); for (const s of room.seats) { const u = this.users.get(s.profile.id); if (u) { u.roomId = room.id; u.queue = undefined; } } }
+  private endQueue(user: User, outcome: QueueOutcome, at: number) {
+    if (!user.queue) return;
+    this.operations?.resolveQueue(user.profile.id, user.queue.id, outcome, at);
+    user.queue = undefined;
+  }
+  bind(room: Match) {
+    const now = this.now();
+    this.rooms.set(room.id, room);
+    if (room.mode === 'friend') this.operations?.event(room.seats[0].profile.id, 'friend_room', room.id, now);
+    const opponent = room.seats.some(s => s.bot) ? 'bot' : 'human';
+    for (const seat of room.seats) {
+      const user = this.users.get(seat.profile.id);
+      if (user) { user.roomId = room.id; this.endQueue(user, opponent, now); }
+    }
+  }
+  private lock(room: Match, id: string, digits: string, now: number) {
+    room.lock(id, digits, now);
+    if (room.phase === 'playing') this.operations?.startGame(room, now);
+  }
   private createFriendRoom(user: User, code: string, digitCount: DigitCount, now: number) {
     const room = new Match('friend', [this.seat(user)], now, code, { ...DEFAULT_RULES, digitCount });
     this.codes.set(code, room.id);
@@ -51,11 +70,11 @@ export class Service {
     const ledger = this.receipts.get(user.profile.id) ?? new Map<string, string | null>(); this.receipts.set(user.profile.id, ledger);
     if (ledger.has(cmd.id)) return { error: ledger.get(cmd.id) ?? undefined };
     let error: string | undefined;
-    try { this.perform(user, cmd.action, cmd.payload ?? {}); } catch (e) { error = e instanceof Error ? e.message : '操作失败'; }
+    try { this.perform(user, cmd.action, cmd.payload ?? {}, cmd.id); } catch (e) { error = e instanceof Error ? e.message : '操作失败'; }
     ledger.set(cmd.id, error ?? null); if (ledger.size > 256) ledger.delete(ledger.keys().next().value!);
     this.changed(); return { error };
   }
-  perform(user: User, action: string, p: Record<string, unknown>) {
+  perform(user: User, action: string, p: Record<string, unknown>, commandId: string = randomUUID()) {
     const now = this.now(); this.heartbeat(user); user.notice = undefined;
     if (action === 'sync') return;
     if (action === 'profile') {
@@ -68,11 +87,14 @@ export class Service {
     }
     if (action === 'queue') {
       const digitCount = requestedDigitCount(p.digitCount);
-      this.available(user); user.queue = { at: now, fallback: now + randomInt(3000, 8001), digitCount }; this.pair(); return;
+      this.available(user);
+      this.operations?.queued(user.profile.id, commandId, now);
+      user.queue = { id: commandId, at: now, fallback: now + randomInt(3000, 8001), digitCount };
+      this.pair(); return;
     }
     if (action === 'cancelQueue') {
       if (!user.queue && this.room(user) && !['finished', 'cancelled'].includes(this.room(user)!.phase)) throw Error('已找到对手，可以在准备页退出');
-      user.queue = undefined; return;
+      this.endQueue(user, 'cancelled', now); return;
     }
     if (action === 'create') {
       const digitCount = requestedDigitCount(p.digitCount);
@@ -99,13 +121,14 @@ export class Service {
       const previous = previousId ? this.rooms.get(previousId) : undefined;
       if (previous?.seats.some(s => this.users.get(s.profile.id)?.roomId === previous.id)) throw Error('好友正在查看结算，请稍后加入');
       room.join(this.seat(user), now);
+      if (p.inviteRoomId !== undefined) this.operations?.event(user.profile.id, 'invite_join', commandId, now);
       if (!room.seats.some(s => s.profile.id === room.nextFirst)) room.nextFirst = undefined;
       user.roomId = room.id; return;
     }
     const room = this.room(user); if (!room) throw Error('房间已关闭');
     if (p.roomId !== room.id) throw Error('房间已经变化，请重试');
     room.tick(now);
-    if (action === 'lock') { room.lock(user.profile.id, String(p.digits ?? ''), now); return; }
+    if (action === 'lock') { this.lock(room, user.profile.id, String(p.digits ?? ''), now); return; }
     if (action === 'guess') { room.guess(user.profile.id, String(p.digits ?? ''), Number(p.turn), now); return; }
     if (action === 'resign') {
       if (!['playing', 'reply'].includes(room.phase)) throw Error('当前不在对局中');
@@ -155,7 +178,7 @@ export class Service {
     const now = this.now(); this.pair();
     for (const user of this.users.values()) {
       if (now - user.lastSeen > 15000 || (user.offlineAt && now - user.offlineAt > 15000)) {
-        user.queue = undefined; const room = this.room(user), seat = room?.seats.find(s => s.profile.id === user.profile.id);
+        this.endQueue(user, 'expired', now); const room = this.room(user), seat = room?.seats.find(s => s.profile.id === user.profile.id);
         if (seat?.online) { seat.online = false; seat.disconnectedAt = now; room!.version++; }
       }
       // Keep disconnected room members and recent command receipts available for reconnects.
@@ -172,7 +195,7 @@ export class Service {
     for (const room of this.rooms.values()) {
       room.tick(now);
       const bot = room.seats.find(s => s.bot);
-      if (bot && room.phase === 'preparing' && !bot.secret && now >= (room.nextBotAt || room.deadline - 55000)) room.lock(bot.profile.id, secret(room.digitCount), now);
+      if (bot && room.phase === 'preparing' && !bot.secret && now >= (room.nextBotAt || room.deadline - 55000)) this.lock(room, bot.profile.id, secret(room.digitCount), now);
       if (bot && ['playing', 'reply'].includes(room.phase) && room.current === bot.profile.id && now >= room.nextBotAt && now >= room.startAt) {
         const history = room.history.filter(h => h.playerId === bot.profile.id);
         room.guess(bot.profile.id, botGuess(history, Math.random, room.digitCount), room.turn, now);

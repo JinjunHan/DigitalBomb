@@ -12,13 +12,16 @@ export interface RoomView {
   revealed?: Record<string, string>; result?: Result; rematch: string[];
 }
 export interface ShareImage { imageUrlId: string; imageUrl: string }
+export const SHARE_SOURCES = ['menu', 'invite', 'battle', 'daily'] as const;
+export type ShareSource = typeof SHARE_SOURCES[number];
 export interface Snapshot {
   wechatShareImages?: ShareImage[];
+  activityTracking?: boolean;
   me: Profile; room: RoomView | null; queuedAt: number | null;
   wechatSharingEnabled?: boolean;
   supportedDigitCounts?: DigitCount[];
   queuedDigitCount?: DigitCount; serverNow: number; notice?: string;
 }
 export interface Command { id: string; action: string; payload?: Record<string, unknown> }
-export interface ServerMessage { type: 'state' | 'ack' | 'error'; state?: Snapshot; id?: string; message?: string }
+export interface ServerMessage { type: 'state' | 'ack' | 'error'; state?: Snapshot; id?: string; message?: string; receivedShares?: string[] }
 export const AVATARS = ['茶', '猫', '鹿', '月', '星', '森', '橙', '海'];

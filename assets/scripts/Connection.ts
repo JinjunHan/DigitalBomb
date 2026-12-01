@@ -1,9 +1,11 @@
-import type { Snapshot, ServerMessage, Command } from './shared/protocol';
+import type { Snapshot, ServerMessage, Command, ShareSource } from './shared/protocol';
+import { AppActivity } from './shared/app-activity';
 import type { LeaderboardSnapshot, ServerDailySnapshot } from './shared/leaderboard';
 import { getWechatLoginCode } from './shared/wechat-login';
 import { cachedSharingConfig, validSharingConfig, type SharingConfig } from './shared/wechat-flow';
 import { apiBase, requestJson, read, write, wechat } from './Platform';
 export class Connection {
+  constructor(private activity = new AppActivity()) {}
   state: Snapshot | null = null; online = false; offset = 0;
   onState: () => void = () => {}; onStatus: () => void = () => {}; onError: (s: string) => void = () => {};
   private ws: any; private token = ''; private stopped = false; private retry?: ReturnType<typeof setTimeout>; private heartbeat?: ReturnType<typeof setInterval>;
@@ -61,13 +63,16 @@ export class Connection {
     this.retry = undefined;
     const url = apiBase().replace(/^http/, 'ws') + '/ws';
     let socket: any;
-    const opened = () => { if (this.ws !== socket) return; this.send({ action: 'auth', token: this.token, sharingViaHttp: true }); };
+    const opened = () => {
+      if (this.ws === socket) this.send({ action: 'auth', token: this.token, sharingViaHttp: true, visitId: this.activity.visitId });
+    };
     const message = (event: any) => {
       if (this.ws !== socket) return;
       let m: ServerMessage; try { m = JSON.parse(event.data); } catch { return; }
       if (m.type === 'state' && m.state) {
         const wasOffline = !this.online; this.online = true; this.retryAttempt = 0; this.offset = m.state.serverNow - Date.now(); this.state = { ...m.state, wechatSharingEnabled: this.sharing.enabled, wechatShareImages: this.sharing.images };
-        if (wasOffline) { for (const p of this.pending.values()) this.send(p.cmd); this.onStatus(); }
+        if (Array.isArray(m.receivedShares)) this.activity.acknowledge(m.state.me.id, m.receivedShares);
+        if (wasOffline) { this.sendHeartbeat(); for (const p of this.pending.values()) this.send(p.cmd); this.onStatus(); }
         this.onState(); return;
       }
       const p = m.id ? this.pending.get(m.id) : undefined;
@@ -87,7 +92,20 @@ export class Connection {
       socket = wechat().connectSocket({ url }); this.ws = socket; socket.onOpen(opened); socket.onMessage(message); socket.onClose(closed); socket.onError(() => {});
     } else { socket = new WebSocket(url); this.ws = socket; socket.onopen = opened; socket.onmessage = message; socket.onclose = closed; socket.onerror = () => {}; }
     if (this.heartbeat) clearInterval(this.heartbeat);
-    this.heartbeat = setInterval(() => { if (this.online) this.send({ action: 'heartbeat' }); }, 5000);
+    this.heartbeat = setInterval(() => this.sendHeartbeat(), 5000);
+  }
+  private sendHeartbeat() {
+    if (!this.online || !this.state) return;
+    const shares = this.state.activityTracking ? this.activity.sharesFor(this.state.me.id) : undefined;
+    this.send({ action: 'heartbeat', visitId: this.activity.visitId, shares });
+  }
+  setVisible(visible: boolean) {
+    if (this.activity.setVisible(visible)) this.sendHeartbeat();
+  }
+  recordShare(source: ShareSource) {
+    if (!this.state?.activityTracking) return;
+    this.activity.share(this.state.me.id, source);
+    this.sendHeartbeat();
   }
   private send(data: unknown) { try { const value = JSON.stringify(data); if (wechat()) this.ws.send({ data: value }); else this.ws.send(value); } catch { /* Retry after authenticated reconnect. */ } }
   command(action: string, payload: Record<string, unknown> = {}): Promise<void> {

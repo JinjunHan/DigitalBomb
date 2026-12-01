@@ -61,3 +61,7 @@ npm run typecheck:client
 ## 公网部署与微信配置
 
 见 [部署记录](docs/DEPLOYMENT.md)。AppID 已写入构建脚本，运行 `npm run build:wechat` 生成微信工程。AppSecret 仅在服务器配置，不放客户端。
+
+## 运营统计
+
+在服务目录运行 `npm run stats` 查看今天与累计的匹配、对局、好友房、分享、活跃和留存。加 `-- --players` 查看每位活跃玩家当天与累计的匹配数、局数和好友局数。默认仅统计微信账号。日期选择、历史回填和指标定义见[运营日报](docs/OPERATIONS.md)。

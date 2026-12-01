@@ -1,4 +1,4 @@
-import type { ShareImage } from './protocol';
+import type { ShareImage, ShareSource } from './protocol';
 
 /** Platform-only controller, injected so lifecycle and authorization can be tested without Cocos. */
 export interface Invitation { code: string; roomId: string }
@@ -55,10 +55,15 @@ export class WechatFlow {
   private onShare = () => {
     if (!this.sharingEnabled) return;
     const room = this.room();
+    this.onShareIntent(room ? 'invite' : 'menu');
+    return this.sharePayload(room);
+  };
+  private sharePayload(room: Invitation | undefined) {
     return room ? { title: '来猜我的暗号，房间口令 ' + room.code, query: `code=${room.code}&roomId=${encodeURIComponent(room.roomId)}`, ...this.images[0] }
       : { title: '你藏数字我来猜，看谁先破译暗号', ...this.images[Math.floor(Math.random() * this.images.length)] };
-  };
-  constructor(private wx: any, private room: () => Invitation | undefined, private incoming: (value: Invitation) => void) {}
+  }
+  constructor(private wx: any, private room: () => Invitation | undefined, private incoming: (value: Invitation) => void,
+    private onShareIntent: (source: ShareSource) => void = () => {}) {}
   start() {
     if (!this.wx) return;
     this.wx.hideShareMenu?.({ menus: ['shareAppMessage', 'shareTimeline'] });
@@ -87,15 +92,18 @@ export class WechatFlow {
   share() {
     if (!this.sharingEnabled) throw Error('微信分享暂未开放，可复制房间口令');
     if(!this.wx?.shareAppMessage)throw Error('请在微信中邀请好友，也可以复制口令');
-    if(!this.room())throw Error('房间已变化，请重新创建邀请');
+    const room = this.room();
+    if(!room)throw Error('房间已变化，请重新创建邀请');
     // WeChat provides no reliable share-success signal. Never display a fake success or grant rewards.
-    this.wx.shareAppMessage(this.onShare());
+    this.wx.shareAppMessage(this.sharePayload(room));
+    this.onShareIntent('invite');
   }
   /** Share a battle or daily recap via WeChat when enabled; returns false when caller should fall back to clipboard copy. */
-  shareCustom(title: string, query = ''): boolean {
+  shareCustom(title: string, query = '', source: 'battle' | 'daily' = 'battle'): boolean {
     if (!this.sharingEnabled || !this.wx?.shareAppMessage) return false;
     const img = this.images.length ? this.images[Math.floor(Math.random() * this.images.length)] : {};
     this.wx.shareAppMessage({ title, ...(query ? { query } : {}), ...img });
+    this.onShareIntent(source);
     return true;
   }
   privacy(): Promise<void> {
