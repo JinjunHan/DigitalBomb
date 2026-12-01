@@ -155,3 +155,16 @@ AppID：wx3f231fcad8d0170f。
   - `GET https://bomb.aiforevery.cn/api/leaderboard` → `HTTP 200`（已自动回填历史战绩并返回今日/总胜双榜）
   - `digital-bomb.service` 状态 `active`，`NRestarts=0`。
 - **回退方式**：停服后从 `/www/backup/digital-bomb-20261127/original/service/` 恢复 `server/` 与 `assets/`（如需同时还原静态页，恢复 `original/web-static/` 与 `original/rewrite.conf` 并重载 Nginx），再启动 `digital-bomb.service`。新增 SQLite 表 `daily_attempts` / `user_stats` 兼容旧代码，无需覆盖 `data/` 玩家数据。
+
+## 2026-12-01 上线运营统计后端
+
+北京时间 17:24，通过 baota-mcp 将源码提交 `5d721d9` 部署到 `/www/wwwroot/digital-bomb-service`。现有 `digital-bomb.service` 继续以 `www` 和 Node.js 24.18.0 监听 `127.0.0.1:8787`。正式切换前两次检查已建立连接数均为 0，从开始停服到本机健康检查通过约 0.64 秒。
+
+- 更新 `server/index.js`、`server/service.js`、`assets/scripts/shared/protocol.js`、`assets/scripts/shared/wechat-flow.js`，新增 `server/operations.js` 和 `server/operations-report.js`。已核对服务和报表依赖的全部 11 个运行文件的 SHA-256。
+- 服务在原 SQLite 库新增运营统计表。历史结算回填和两名玩家的匹配、邀请入房、开局与分享重试先在服务器数据库副本上验证。切换后已复核数据库完整性、原有业务表行数及历史对局回填数。
+- 公网 HTTPS 健康、分享配置和排行榜均返回 200，每日一题在未登录时返回 401。公网 WSS 握手返回 101。复检时服务持续运行，自动重启次数为 0。
+- 线上部署清单 `package.json` 已添加 `stats` 命令。在宝塔终端进入服务目录后运行 `npm run stats` 查看微信账号日报，运行 `npm run stats -- --players` 查看当天活跃玩家明细。已用服务账号验证这条查询路径。打开、前台时长和分享由支持这些事件的微信客户端上报。指标定义见[运营日报](OPERATIONS.md)。
+
+本次备份位于 `/www/backup/digital-bomb-ops-5d721d9-20261201T092123Z/`，目录权限为 700。停服后生成的 SQLite 一致性快照位于 `original/data/digital-bomb.sqlite`，权限为 600。旧代码与线上部署清单保存在 `original/`，原文件属性记录在 `original-files.json` 和 `package-metadata.json`。
+
+回退代码时，停服后按上述清单恢复原文件和属主权限，移除本次新增的两个运营 JS 文件，保留当前玩家库及已产生的统计记录，再启动服务并检查健康与 WebSocket。
